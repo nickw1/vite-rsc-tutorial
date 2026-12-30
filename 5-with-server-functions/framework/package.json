@@ -1,7 +1,7 @@
 {
   "type": "module",
   "name": "vite-rsc-example",
-  "version": "0.0.5",
+  "version": "0.0.3",
   "files": [
     "framework/app.js",
     "framework/entry.*.tsx",
@@ -22,7 +22,7 @@
     "react-dom": "^19.3.0",
     "rsc-html-stream": "^0.0.8",
     "typescript": "^5.9.3",
-    "vite": "8.3.2"
+    "vite": "^8.4.6"
   },
   "peerDependencies": {
     "express": "^5.2.1",

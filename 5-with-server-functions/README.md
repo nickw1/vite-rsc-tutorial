@@ -1,69 +1,15 @@
 # Stage 5 - Adding server functions
 
-The last feature I really wanted to add was *server functions* (also known as *server actions*) - functions which reside server-side and are called in a seamless, RPC-like manner from client components without having to make API calls. Server functions work using the RSC payload format: the call is encoded in RSC payload, interpreted by the RSC entrypoint, and an RSC payload response is sent back which is then intercepted by code in the client entrypoint.
-
-## Including Vite config in dev server startup, and the problem which arose
-
-Before moving to server functions, I modified the `createDevServer()` function to include a Vite config, thus meaning that users of the framework would not need to create their own in dev mode:
-
-```typescript
- const vite = await createServer({
-        root: process.cwd(),
-        server: { middlewareMode: true },
-        configFile: false,
-        plugins: [,
-            react(),
-            rsc({
-                entries: {
-                    rsc: require.resolve('vite-rsc-example/entry.rsc'),
-                    ssr: require.resolve('vite-rsc-example/entry.ssr'),
-                    client: require.resolve('vite-rsc-example/entry.client')
-                }
-            })
-        ],
-    });
-```
-
-Thus, the plugins and entrypoints are specified explicitly when the dev server is created, and the consuming app need not worry about them.
-
-Doing this, however, led to a new error: the dev server reported it could not handle requests for the  `/@react-refresh` path. This is a special Vite-injected path which handles auto-refresh in the dev server and is part of the React Vite plugin, thus resides inside the `@vitejs/plugin-react` package, and is handled normally by the Vite middleware. But it was somehow getting through to the RSC entrypoint instead as a component request, which rejected it due to no matching component with that path.
-
-The problem turned out to be that it could not find the react-refresh code (`refresh-runtime.js`) because it was looking in the wrong place. It was looking inside the `vite-rsc-example` package for it, rather than where it should have been looking, i.e. in `@vitejs/plugin-react`. It turns out that the react-refresh code is not imported as a module in the normal way but loaded with `readFileSync()` from the current directory, so its loading will not be processed by the bundler. It will just be loaded from whatever directory the React plugin's code is being processed from, which will now be the directory within the installed `vite-rsc-example` package.
-
-So the precise error log was this:
-
-```
-07:38:13 [vite] (client) Pre-transform error: ENOENT: no such file or directory, open '(...)/vitersc-basic/5a-use-5/node_modules/vite-rsc-example/dist/refresh-runtime.js'
-07:38:13 [vite] Internal server error: ENOENT: no such file or directory, open '(...)/vitersc-basic/5a-use-5/node_modules/vite-rsc-example/dist/refresh-runtime.js'
-      at readFileSync (node:fs:442:20)
-      at LoadPluginContext.handler ((...)/vitersc-basic/5a-use-5/node_modules/vite-rsc-example/dist/vite-rsc-example.es.js:4038:43)
-      at EnvironmentPluginContainer.load ((...)/vitersc-basic/5a-use-5/node_modules/vite/dist/node/chunks/node.js:8503:56)
-      at async loadAndTransform ((...)/vitersc-basic/5a-use-5/node_modules/vite/dist/node/chunks/node.js:19941:21)
-      at async viteTransformMiddleware ((...)/vitersc-basic/5a-use-5/node_modules/vite/dist/node/chunks/node.js:20207:20)
-handleRequest()
-```
-
-Clearly it's looking inside the `vite-rsc-example` package (the framework) for `refresh-runtime.js`, but as it wasn't bundled, it's not there. The React plugin however is specified within the server so its code will be created at build time and included within the bundle, and run by the consuming application as part of the installed `vite-rsc-example` package.
-
-```
-Cannot find component for path /@react-refresh
-```
-The solution was to externalise all the `@vitejs/...` packages in he framework's Vite config when building it:
-
-```javascript
-rolldownOptions: {
-    external: id => id.startsWith("node:") || id.startsWith("@vitejs/") || ['react', 'react-dom', 'vite', 'express'].indexOf(id) >= 0
-}
-```
-This means that any `@vitejs/...` package is resolved by the consuming app. So the Vite React plugin will be loaded from the `@vitejs/plugin-react` package, which contains the required `refresh-runtime.js` 
+This stage introduces *server functions* (also known as *server actions*) - functions which reside server-side and are called in a seamless, RPC-like manner from client components without having to make API calls. Server functions work using the RSC payload format: the call is encoded in RSC payload, interpreted by the RSC entrypoint, and an RSC payload response is sent back which is then intercepted by code in the client entrypoint.
 
 ## Server Functions
 
-So now we can move onto Server Functions themselves. These were in some ways relatively easy to implement as there is a reference implementation in the [GitHub repo for the plugin](https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-rsc/examples/basic). That said the reference implementation is not a simplest-possible-case so it was a case of finding out the bare minimum for a basic implementation. The reference implementation for example includes handling of HTML-only forms connected to Server Functions for progressive enhancement, a nice-to-have feature, but I wanted to create something which did the basic server function handling and nothing else.
+There is a reference implementation for server functions in the [GitHub repo for the plugin](https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-rsc/examples/basic). That said the reference implementation is not a simplest-possible-case; it's useful, therefore, to examine a bare minimum for a basic implementation. The reference implementation for example includes handling of HTML-only forms connected to Server Functions for progressive enhancement, a nice-to-have feature, but not required for an absolute basic example.
 
 ### Server-side
 
-I implemented what appears to be the bare-minimum for Server Functions. They are of course server-side, and therefore are handled by the RSC entrypoint. This now looks like this:
+We need to modify the RSC entrypoint to handle the possiblilty of the request being for a server function, rather than
+a standard RSC:
 
 ```typescript
 import * as ReactServer from '@vitejs/plugin-rsc/rsc';
@@ -117,10 +63,10 @@ async function handleServerFunction(request: Request) {
             ? await request.formData() : await request.text();
         // Decode the contents of the body
         const args = await ReactServer.decodeReply(body);
-        // Obtain the actual server action function from its actionId, I would presume
+        // Obtain the actual server action function from its actionId
         const action = await ReactServer.loadServerAction(actionId);
         try {
-            // This presumably calls the specified server action
+            // This calls the specified server action
             const data = await action.apply(null, args);
             // ... and return whatever it returns to the client
             returnValue = { ok: true, data };
@@ -142,7 +88,7 @@ We first need to check the request method. Because Server Functions are normally
 
 This function checks the content type of the request; we read data from the request according to whether a form was sent (`Content-Type` is `multipart/form-data`) or not. A form would typically be used if you are making use of `useActionState()` on the client plus a `form` with an `action`; otherwise the data is read directly from the request body, which will be the case if you call the Server Function directly.
 
-We then obtain the function arguments calling the Vite RSC plugin's `decodeReply()` function, which decodes the RSC payload format. It's slightly confusing that the word "reply" is used here, as you might think a reply is what the Server Function sends back: but nonetheless it does mean the request fromm the client.
+We then obtain the function arguments calling the Vite RSC plugin's `decodeReply()` function, which decodes the RSC payload format. It's slightly confusing that the word "reply" is used here, as you might think a reply is what the Server Function sends back: here, it actually means the request payload from the client.
 
 We then load the specific Server Action (Server Function) using the `actionId` which is a unique ID sent from the client via the custom `x-rsc-action` header, and is normally made up of the module containing the Server Function plus a hash and the name of the export we are using. This is again supplied on the client side - more later. Having obtained the correct Server Function we then send the decoded data to it and receive the return value.
 
@@ -154,7 +100,8 @@ So that is essentially all that is required to implement Server Functions server
 
 ### Client-side
 
-So now to the code which is needed to handle server functions on the client side. 
+So now to the code which is needed to handle server functions on the client side. Again, this is taken from the
+example in the Vite RSC plugin repo.
 
 ```typescript
 // Based on the @vitejs/plugin-rsc example at:
@@ -184,22 +131,24 @@ ReactClient.setServerCallback(async (id, args) => {
 });
 ```
 
-We use the `setServerCallback()` function of the Vite RSC plugin to specify a callback function which will run whenever the client entrypoint receives a request to run a Server Function (from my understanding, this is integrated with consumer client code by the React bootstrap we inject at initial render). This takes two parameters: `id`, the action ID (which we discussed above), and `args` (the arguments to the Server Function).
+We use the `setServerCallback()` function of the Vite RSC plugin to specify a callback function which will run whenever the client entrypoint requests to run a Server Function (from my understanding, this is integrated with consumer client code by the React bootstrap we inject at initial render). This takes two parameters: `id`, the action ID (which we discussed above), and `args` (the arguments to the Server Function).
 
 You can see that this adds the `_.rsc` marker, which the server later uses to recognise that this is an RSC request, as described above. We also create a `POST` request and add the custom `x-rsc-action` header containing the action ID, also described above. We then call `fetch()`, passing in the render request to it, which returns a `fetch` promise and this promise is passed to the `createFromFetch()` RSC plugin function (we use this rather than a plain `fetch` due to the different environments). This will resolve with the payload returned from the server entrypoint, or more specifically an object containing the payload and a success status flag. If it failed we throw the data (which will contain an error message) otherwise we return it; this data will then be received by the consumer component calling the server function, either as a simple return value or as action state, as appropriate.
 
-So this all worked! Compared to some aspects of the framework, server function implementation seemed quite straightforward.
-
+Thanks to the examples, implementing basic Server Functions is quite painless.
 
 ## Implementing a refresh function
 
-Having implemented Server Functions, it became apparent that a further fairly essential piece of functionality would be to implement refresh of the component tree without full page reload. So for example, if you add a new record to a database using a Server Function, and on the same page is a list of database results, you really want to refresh that list as soon as a new item is added, in other words when the Server Function returns.
+Having implemented Server Functions, it became apparent that a further fairly essential piece of functionality would be to implement refresh of the component tree without full page reload. So for example, if you add a new record to a database using a Server Function, and on the same page is a list of database results, you really want to refresh that list as soon as a new item is added, in other words when the Server Function returns, so that the list reflects the
+new record.
 
-But how do you refresh? This was a little bit trickier to work out but you essentially have to tell the RSC server to send RSC payload *directly back to the client*, bypassing SSR. The client can then receive the payload and update the component tree.
+But how *do* you refresh? You essentially have to tell the RSC server to send RSC payload *directly back to the client*, bypassing SSR. The client can then receive the payload and update the component tree.
 
 ### Client side
 
-Firstly I took the client entrypoint and stored the return value of `hydrateRoot` in a variable `root` (type `Root`) which can be later used to apply a new tree to:
+On the client entrypoint, as we have seen, hydration is performed by the `hydrateRoot()` function. This has a return
+value of type `Root` which we haven't needed previously. Now, however, we will need it as we apply our new RSC
+payload directly to this root, in order to refresh the tree. So we store it in a variable: 
 
 ```tsx
 import { setRoot } from './client';
@@ -212,7 +161,15 @@ const root = hydrateRoot(
 setRoot(root);
 ```
 
-`client.ts` was a separate standalone module which would contain the `refresh()` function, allowing consumers to import `refresh()` without having to import the set of RSC entrypoints, which leads to issues. The refresh handling in `client.ts` was as follows. The `root` is supplied from the client entrypoint. We then fetch our component tree as an RSC payload from the server (more on this below) and pass it to the root's `render()` method. Note how we pass in a custom header to the RSC server again: `x-no-ssr`. This tells the server to send the payload back to the client, bypassing SSR.
+We then need to implement the `refresh()` API somewhere. It's not entrypoint code, but part of the public API of
+our package, so it makes sense to place it in a separate exported module for the client, let's say `client.ts`.
+
+`client.ts` was a separate standalone module which would contain the `refresh()` function, allowing consumers to import `refresh()` without having to import the set of RSC entrypoints, which leads to issues. The refresh handling in `client.ts` was as follows. Note how it needs access to the `root`, which is supplied from the client entrypoint, hence the
+`setRoot()` function.
+
+We then fetch our component tree as an RSC payload from the server (more on this below) and pass it to the root's `render()` method. Note how we pass in a custom header to the RSC server again: `x-no-ssr`. This tells the server to send the payload back to the client, bypassing SSR.
+
+Here is a first attempt at a `refresh()` function.
 
 ```typescript
 let root: Root | null;
@@ -230,12 +187,9 @@ export async function refresh() {
                     'x-no-ssr': '1'
                 }
             }));
-            console.log('Got tree');
             root.render(tree);
-            console.log('Tree rendered');
-        
         } else {
-            console.log("cannot render tree - root is null");
+            console.error("cannot render tree - root is null");
         }
     } catch (e) {
         console.error('refresh(): Error', e);
@@ -243,25 +197,32 @@ export async function refresh() {
 }
 ```
 
-We then also import `client.ts` from our consumer component as an export fron the framework, so we can call `refresh()`:
+We then also import `client.ts` from our consumer component (assuming it's exported from the package as `/client`),
+so we can call `refresh()`:
 
 ```tsx
+"use client"
+
 import { refresh } from 'vite-rsc-example/client';
 
-export default ServerFunctionsTest {
+export default ClientComponent {
     // ...
 }
 ```
 
-However, when I tried this, I found that a crash occurred in the SSR entrypoint - with little exception info available. Eventually, and after much debugging I found that the probable cause was the use of `ReactClient` imports in the `client.ts` module, i.e. imports from `@vitejs/plugin-rsc`. This is likely to occur when SSR processes the `client.ts` import (remember this will occur server-side). If the `ReactClient` imports include browser-only APIs in module scope, these will be run by any `import` statements in the SSR environment, and as this is a server environment this will clearly not work.
+This however has a problem. Remember that even client components are rendered server-side with SSR. Thus, *if a client
+component has any browser-only APIs in module scope, it will cause an error when SSR is done, as the server will
+not be able to access the browser APIs*. Here, the `client.ts` module is using client-only APIs, in particular
+`ReactClient`. If `ReactClient` imports includse browser-only APIs in module scope, these will be run by any `import` statements in the SSR environment, and as this is a server environment this will clearly not work.
 
-The exact same occurs if you try to import the client entrypoint directly into your own components. Because they are rendered server-side initially with SSR, any browser APIs at module scope within the client entrypoint (quite apart from `ReactClient` imports made from the entrypoint) will cause the SSR to crash as they are not available.
+The exact same occurs if you try to import the client entrypoint directly into your own components. Because the
+components are rendered server-side initially with SSR, any browser APIs at module scope within the client entrypoint (quite apart from `ReactClient` imports made from the entrypoint) will cause the SSR to crash as they are not available.
 
-How was this resolved? The `refresh()` logic was moved into the client entrypoint, and passed into the `client.ts` module by way of a callback. First the relevant client entrypoint code:
+How can we resolve this? The `refresh()` logic needs to be moved into the client entrypoint, so that it will not be
+touched by SSR. We can then pass it into the `client.ts` module by way of a callback. First the relevant client entrypoint code:
 
 ```typescript
 export async function refreshCallback() {
-    console.log(`client: fetching ${window.location.href}`);
 
     try {
         if (root !== null) {
@@ -271,10 +232,7 @@ export async function refreshCallback() {
                     'x-no-ssr': '1'
                 }
             }));
-            console.log('Got tree');
             root.render(tree);
-            console.log('Tree rendered');
-
         } else {
             console.log("cannot render tree - root is null");
         }
@@ -302,7 +260,7 @@ export async function refresh() {
 }
 ```
 
-So `client.ts` does not contain any references to client-only APIs in the top-level scope, which may have been causing problems when it pulled in imports from `ReactClient`. Instead, the actual refresh logic is placed within the client entrypoint as a callback function, and passed to `client.ts` as a callback, keeping `client.ts` guaranteed free of client APIs at top level scope.
+So `client.ts` does not contain any references to client-only APIs in the top-level scope. Instead, the actual refresh logic is placed within the client entrypoint as a callback function, and passed to `client.ts` as a callback, keeping `client.ts` guaranteed free of client APIs at top level scope.
 
 ### Server side
 
@@ -313,7 +271,7 @@ As mentioned above, the server needs to be modified to send back RSC payload dir
     return new Response(rscStream, {
         status,
         headers: {
-            'content-type': 'text/x-component;charset=utf-8' // I presume this content type triggers the appropriate client action
+            'content-type': 'text/x-component;charset=utf-8' // tell the client this is a component
         }
     });
 } else {
@@ -339,9 +297,9 @@ So you can see that the key difference is that if we are not SSR-ing, we send th
 
 ### The `useRefresh()` hook
 
-We now have a working `refresh()` function. However at the moment we have to manually call it when we get a response back from the Server Function. This can be done but is not ideal particularly if we are employing `useActionState` with a form to update client-side state automatically with the return value of the Server Function.
+We now have a working `refresh()` function. However at the moment we have to manually call `refresh()` when we get a response back from the Server Function. 
 
-We could however perform auto-refresh via a `useRefresh()` custom hook, which takes an array of dependencies as a parameter and calls an effect, passing that array of dependencies on to the effect. If we pass in a property of the action state (e.g. the allocated ID in the database if we are adding a new record), then we can trigger a refresh automatically if that property changes. So here is such a `useRefresh()` hook:
+It would be nicer if we could perform auto-refresh via a `useRefresh()` custom hook, which takes an array of dependencies as a parameter and calls an effect, passing that array of dependencies on to the effect. If we pass in a property of the action state (e.g. the allocated ID in the database if we are adding a new record), then we can trigger a refresh automatically if that property changes. So here is such a `useRefresh()` hook:
 
 ```typescript
 export function useRefresh<T>(dependencies?: Array<T>, callback?: () => void) {
@@ -371,15 +329,13 @@ export default function ServerFunctionsTest() {
 ```
 So, a refresh is triggered when `addSongState.id` changes; it will do when the `addSong()` Server Function returns.
 
-### Did this work?
+### Will this work?
 
-A further change needed to be made for `useRefresh()` to work as expected. I needed to specify `react` and `react-dom` as peer dependencies in the framework `package.json`. To be honest this is a good idea in any case, as it ensures that versions of React matching those used to develop the framework will be imported by the client, ensuring compatibility.
+A further change needs to be made for `useRefresh()` to work as expected - which caused me some headaches for a while and I had to call upon the Vite RSC community for explanation as it's somewhat unintuitive to figure out - thanks to @shengwei-peng for the explanation. You will get an error relating to a `null` reference when the `useEffect()` used by our `useRefresh()` hook when SSR takes place. This null reference is an internal React hook dispatcher, as discussed in [this GitHub discussion](https://github.com/vitejs/vite-plugin-react/discussions/1652).
 
-In this case, all React versions were 19.3 so in theory there "should", presumably, have been no problems even with the omission of peer dependency declarations, however I was getting a very hard-to-diagnose bug where the consuming package and the framework were likely using two in-memory separate instances of React, and the `React` instance used for `useEffect()` in the `useRefresh()` hook was `null` at the SSR stage even though it should in theory be available. 
+The issue is basically that there are two copies of React around: the version used by our consuming app, and the
+version used by the framework (there are still references to it even if we externalised it). The one whose hook dispatcher is initialised properly is the one used by the consuming app, with the framework version uninitialised. When the SSR is done it is using the version from the *framework* rather than the version in the consuming app, and this one will have the `null` reference. Specifying React as a peer dependency instead is effectively saying "always use the consumer app version, not the framework's". The consumer app's React will be fully initialised, and thus will not encounter this problem.
 
-I haven't got a definitive answer on this, but this may be due to the fact that peer dependency declaration ensures that the exact same instance as well as the same version of React will be available in both the library and the consumer.
-
-After the appropriate peer dependencies were added, all worked fine.
 
 
 

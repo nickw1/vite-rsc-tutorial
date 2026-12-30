@@ -1,14 +1,14 @@
 # Stage 1 - Create a basic vite-rsc-plugin based RSC server
 
-The first thing I did was to recreate the simple RSC server. 
+The first stage is simply to get a Vite-based RSC development server up and running.
 
-This is based on the excellent [article by Josh Wilson of Aha! Engineering](https://www.aha.io/engineering/articles/why-we-rolled-our-own-rsc-framework), with one or two tweaks.
+This first part is based on the excellent [article by Josh Wilson of Aha! Engineering](https://www.aha.io/engineering/articles/why-we-rolled-our-own-rsc-framework), with one or two tweaks.
 
 As this maybe useful to other people wishing to build things with RSC, I have done a full documentation of my experiments, including any mistakes along the way! Josh Wilson's article includes many of these explanations, and often in more depth, but I wanted to try out a few extra things myself so the development log below may be of interest.
 
 ## Creating a working React Server Component which is served by the Vite dev server
 
-The first stage was simply to create a single RSC which is served successfully by the Vite dev server.
+We start by creating a single RSC which is served successfully by the Vite dev server.
 The example uses Josh Wilson's article as a starting point, though the client entry point is not implemented just yet. Thus we begin with a `vite.config.ts` as follows:
 
 ```typescript
@@ -151,13 +151,13 @@ So it's using `better-sqlite3` to query an SQLite database (provided) containing
 
 We then perform a query of the database using the `artist` query string parameter (if it exists) to find all songs by that artist, or simply all songs if the parameter isn't provided. Finally we map the results to JSX and render them.
 
-This currently works! So essentially we have a working RSC environment with very little code, thanks to `@vitejs/plugin-rsc`.
+Test it and it should work! So essentially we have a working RSC environment with very little code, thanks to `@vitejs/plugin-rsc`.
 
 Of course it will not deal with client components yet, and we can only render one RSC.
 
 ### First problem - the RSC payload was huge!
 
-While the above worked, examining the payload revealed it to be absolutely huge in size, containing apparently large amounts of unfamiliar JavaScript code. A bit of reading up on this (e.g. see [this Vercel article](https://vercel.com/kb/guide/how-to-optimize-rsc-payload-size)) suggests that the issue was the `Request` object being passed as a prop to the RSC and everything in `Request` is then serialised into the payload!
+While the above works, examining the payload revealed it to be absolutely huge in size, containing apparently large amounts of unfamiliar JavaScript code. A bit of reading up on this (e.g. see [this Vercel article](https://vercel.com/kb/guide/how-to-optimize-rsc-payload-size)) suggests that the issue was the `Request` object being passed as a prop to the RSC and everything in `Request` is then serialised into the payload!
 
 So passing in `Request` as a prop was clearly not such a great idea - and certainly explains why other frameworks do not do it! Now the component just receives the URL as a prop - as time goes on, other relevant information will also be passed in.
 

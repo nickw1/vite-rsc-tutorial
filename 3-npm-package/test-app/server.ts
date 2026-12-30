@@ -1,6 +1,7 @@
 import express, {  Request as ExpressRequest,  Response as ExpressResponse } from 'express';
 import { createRequest, sendResponse } from '@remix-run/node-fetch-server';
 import handleRequest from './dist/rsc/index'; 
+//import handleRequest from './node_modules/vite-rsc-example/framework/entry.rsc';
 
 const app = express();
 

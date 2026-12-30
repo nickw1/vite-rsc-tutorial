@@ -8,7 +8,7 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-element-to-jsx-string": "^17.0.1",
-    "vite-rsc-example": "file:../framework/vite-rsc-example-0.0.5.tgz"
+    "vite-rsc-example": "file:../framework/vite-rsc-example-0.0.3.tgz"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
@@ -20,7 +20,7 @@
     "@vitejs/plugin-rsc": "^0.5.35",
     "rsc-html-stream": "^0.0.8",
     "typescript": "^5.9.3",
-    "vite": "8.3.2"
+    "vite": "^8.4.6"
   },
   "scripts": {
     "build": "tsc && vite-rsc-example build",

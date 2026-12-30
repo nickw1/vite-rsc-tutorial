@@ -1,6 +1,6 @@
 # Creating a Vite-based RSC framework
 
-This repo documents a series of experiments to explore the capabilities of [`@vitejs/plugin-rsc`](https://www.npmjs.com/package/@vitejs/plugin-rsc) to produce a simple RSC framework. A prototype framework, with Express integration in mind, has now been completed - though there were a few hurdles along the way!
+This repo contains a series of tutorials on how to develop your own Vite-based RSC framework, based on my own experimentation.
 
 ## Why?
 
@@ -22,14 +22,17 @@ I'd also want easy access to the request, its URL, and its headers from the RSCs
 
 I would also obviously want to include server functions (server actions).
 
-So to summarise I'd be looking at a micro-framework containing:
+So to summarise the micro-framework produced contans the following:
 
 - Filesystem-based router;
 - Server functions;
 - Easy access to request and header data from the RSCs;
 - but with API endpoints, middleware, authentication etc handled by the server-side routing library.
 
-These experiments come in multiple stages, each with their own README as a development log:
+
+The tutorial comes in multiple stages, each with their own README. As a **disclaimer**, I would like to apologise
+in advance if any of the explanations are inaccurate: I was using the results of my own experimentation and
+piecing together small and scattered pieces of documentation. Please do open a PR if any of the tutorials need clarification or correction.
 
 1. [Create a basic RSC server](1-basic-vite-rsc-server/README.md), based on Josh Wilson of Aha! Engineering's work.
 2. [Create a proof-of-concept for a micro-framework, integrating with Express](2-with-express/README.md).
@@ -37,25 +40,23 @@ These experiments come in multiple stages, each with their own README as a devel
 4. [Implementing a dev server](4-with-dev-server/README.md)
 5. [Implementing Server Functions](5-with-server-functions/README.md)
 
-## Conclusions
+## End product
 
-A working prototype framework has now been produced, supporting all the intended features, namely:
+The tutorial will produce working prototype framework, supporting:
 
 - Express integration;
 - Simple filesystem router;
 - Server Functions;
-
-plus one additonal feature:
 - a `refresh()` function and accompanying `useRefresh()` hook, which came about through realisation that I needed an easy way to refresh the component tree if the database contents changed as a result of a Server Action.
 
-### What was difficult and what was easy?
+## Key points
 
-The actual code isn't actually that complex or that lengthy, and much could be derived from the examples on the Vite RSC plugin GitHub repo. The main difficulties all revolved around what I would call import and bundling issue. A particular consideration which came up a lot was the presence of multiple environments and the need to ensure that code was being imported from the correct environment. So for example, appreciating the multiple RSC, SSR and client Vite environments and ensuring that functions imported from the RSC entrypoint (for example) actually ran in the RSC environment.
+A number of points are perhaps not so immediately apparent and required quite a bit of experimentation and/or asking online. Key things to understand, some of which might not be obvious, are:
 
-The other key take-away point, which is absolutely crucial when using any SSR framework, is that imports of SSR-ed components which contain browser APIs at module scope will fail spectacularly. The SSR will try to use the browser APIs, with predictable consequences. Going forward, this will be a very key point to take into account when using third-party APIs... do they support SSR, or will browser APIs at module scope trip things up?
+1. The Vite RSC plugin works with three different Vite *environments*: RSC, SSR and client. When you build a Vite RSC app, three separate bundles are generated, one for each environment. The `import.meta()` calls within the entry points are instructions to Vite to switch environment, and are not present in the produced bundles. Consequently, you must not try and build a bundle of the entrypoints before you build your app, as you will lose all the environment-switching calls. You should instead trigger the RSC build from your own app, which then generates multi-file bundles containing your components built for the correct environment. The RSC bundle thus produced will export your RSC entry function ready to be called from your server environment.
 
-Overall it's been a fun project, and I've gained more insight into the process of working with the Vite RSC plugin and how RSC/SSR actually works.
+2. It's important to use externalisation where appropriate. For starters, externalising the big dependencies (such as React) makes the framework's bundle very small and lean. But secondly and more subtly, if the framework uses Node built-in modules (beginning with `node:`), such as `createRequire()` and `require.resolve()`, Vite will create stubs for browser-based environments as polyfills. This will occur even if the intended consumer is a server app, and as a result, when the server app (legitimately) tries to use the imports, it will get these browser stubs instead. So you should externalise all Node built-in modules in the framework.
 
-### What next?
+3. You need to be very careful that no browser APIs are included at module scope when building your framework's client exports. If they are, client components could potentially import these, and as even client imports are rendered server-side with SSR, the server will error when it encounters these browser APIs. Keep your module's client export(s) free of such calls, and only use them in the client entrypoint. The client entrypoint can then pass code into the client export module(s) by means of a callback; ensure your client export module(s) do not import the client entrypoint, as this will typically contain client calls at module scope.
 
-I intend to turn the prototype framework into a more stable library geared specifically at using RSCs from Express, initially, and attempt to port my [lilt](https://github.com/nickw1/lilt) tool to it, given the apparent archiving of my original framework of choice, `@lazarv/react-server`. That is a much bigger application - a lightweight learning environment - and critically, has a range of other dependencies. I can foresee that due to possible module-scope browser APIs as discussed above, problems may arise when using those third-party dependencies but we will see.
+4. The most subtle and most difficult problem was the existence of multiple copies of React (in the consuming app and in the framework), where only the consuming app's copy had an initialised hook dispatcher. The framework's copy did not, but was being used within SSR. Ensuring `react` and `react-dom` are peer dependencies will ensure that only one copy of React exists, and is shared between consuming app and framework.

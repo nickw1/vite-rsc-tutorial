@@ -8,4 +8,4 @@ export type ReturnValue = { ok: boolean, data: unknown }
 export type RefreshCallback = () => Promise<void>;
 
 export declare function createDevServer (app: Express) : Promise<((request: Request) => Promise<Response>)>;
-export declare function getRequestHandler (app: Express) : Promise<((request: Request) => Promise<Response>)>;
+export declare function getRequestHandler () : Promise<((request: Request) => Promise<Response>)>;
